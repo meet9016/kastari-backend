@@ -5,15 +5,11 @@ require('dotenv').config();
 
 const routes = require('./src/routes/index');
 const connectDB = require('./src/config/database');
-const socketManager = require('./src/config/socket');
+
 connectDB();
 
 const app = express();
 const server = http.createServer(app);
-
-socketManager.init(server);
-require('./src/config/firebase');
-
 const PORT = process.env.PORT || 5000;
 
 app.use(express.json({ limit: '50mb' }));
@@ -30,7 +26,6 @@ app.use((req, res, next) => {
   return next();
 });
 
-// API Logging Middleware
 app.use((req, res, next) => {
   console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`);
   next();
@@ -39,20 +34,10 @@ app.use((req, res, next) => {
 app.use('/uploads', express.static(path.join(__dirname, 'public/uploads')));
 
 app.get('/', (req, res) => {
-  res.send('Parivar App Server is Running!');
+  res.send('Kshatriya Samaj API Server is Running!');
 });
 
-app.post('/test', (req, res) => {
-  res.status(200).json({
-    status: 200,
-    message: 'PARIVAR.APP API WORKING',
-    data: []
-  });
-});
-
-// Unified API Routes
-const tenantMiddleware = require('./src/middleware/tenantMiddleware');
-app.use('/api', tenantMiddleware, routes);
+app.use('/api', routes);
 
 app.use((req, res) => {
   res.status(404).json({
@@ -75,15 +60,5 @@ app.use((error, req, res, next) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`http://localhost:${PORT}`);
-  // Start the automated scheduled notification service
-  const scheduledNotificationService = require('./src/services/scheduledNotificationService');
-  scheduledNotificationService.startScheduler();
-
-  // Start the automated 30-day chat cleanup service
-  const chatCleanupService = require('./src/services/chatCleanupService');
-  chatCleanupService.startScheduler();
+  console.log(`Server running at http://localhost:${PORT}`);
 });
-
-
-

@@ -4,106 +4,129 @@ const mongoose = require('mongoose');
 const configSchema = new mongoose.Schema({
   primaryColor: {
     type: String,
-    default: "#1565C0"
+    default: '#eaa68b'
   },
   secondaryColor: {
     type: String,
-    default: "#42A5F5"
+    default: '#363F4B'
   },
   backgroundColor: {
     type: String,
-    default: "#F7FAFD"
+    default: '#FFFFFF'
   },
   textColor: {
     type: String,
-    default: "#172B4D"
+    default: '#363F4B'
   },
   buttonColor: {
     type: String,
-    default: "#1976D2"
+    default: '#eaa68b'
   },
   fontColor: {
     type: String,
-    default: "#FFFFFF"
+    default: '#FFFFFF'
   },
   borderColor: {
     type: String,
-    default: "#D9E7F5"
+    default: '#EAF5F9'
   },
   gradientStart: {
     type: String,
-    default: "#2196F3"
+    default: '#eaa68b'
   },
   gradientEnd: {
     type: String,
-    default: "#0D47A1"
+    default: '#363F4B'
   },
 
-  appLogo: {
-    type: String,
-    default: ""
-  },
   webLogo: {
     type: String,
-    default: ""
+    default: ''
   },
   favicon: {
     type: String,
-    default: ""
+    default: ''
   },
 
   name: {
     type: String,
-    default: "Parivar",
+    default: 'Shri Surat Kshatriya Samaj Trust'
   },
-  bannerImages: {
-    type: [String],
-    default: [],
+  address: {
+    type: String,
+    default: 'Singapuri Wadi, Salabatpura, Surat - 395003.'
+  },
+  timing: {
+    type: String,
+    default: 'Monday - Saturday 08.00 - 18.00'
   },
   email: {
     type: String,
-    default: "",
+    default: 'info@kshatriyasamaaj.org'
   },
   phone: {
     type: String,
-    default: "",
+    default: '+91 261 2325686'
   },
+
   facebook: {
     type: String,
-    default: "",
-  },
-  twitter: {
-    type: String,
-    default: "",
+    default: ''
   },
   instagram: {
     type: String,
-    default: "",
+    default: ''
   },
   youtube: {
     type: String,
-    default: "",
+    default: ''
+  },
+  twitter: {
+    type: String,
+    default: ''
   },
   whatsapp: {
     type: String,
-    default: "",
+    default: ''
   },
-  android_app_link: {
+
+  cta_label: {
     type: String,
-    default: "",
+    default: 'Book a Wadi'
   },
-  ios_app_link: {
+  cta_link: {
     type: String,
-    default: "",
+    default: '#'
   },
-  playstore_url: {
+
+  activities_subtitle: {
     type: String,
-    default: "",
+    default: 'Our Activities'
   },
-  appstore_url: {
+  activities_title: {
     type: String,
-    default: "",
+    default: 'Kshatriya Samaj Activities'
   },
+  news_subtitle: {
+    type: String,
+    default: 'From the Media'
+  },
+  news_title: {
+    type: String,
+    default: 'Latest News & Events'
+  },
+  news_more_label: {
+    type: String,
+    default: 'More articles'
+  },
+  news_more_link: {
+    type: String,
+    default: '#'
+  },
+  copyright_text: {
+    type: String,
+    default: 'Copyright 2026 - Kshatriya Samaj.'
+  }
 }, {
   timestamps: true,
   strict: false,

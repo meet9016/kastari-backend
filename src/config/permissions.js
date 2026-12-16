@@ -6,85 +6,35 @@ const ACTIONS = [
 ];
 
 const PERMISSION_MODULES = [
-  { key: 'members', label: 'Members' },
-  { key: 'registrations', label: 'New Registrations' },
-  { key: 'committee', label: 'Committee Members' },
-  { key: 'roles', label: 'Roles' },
-  { key: 'festivals', label: 'Festivals' },
-  { key: 'suvichar', label: 'Suvichar' },
-  { key: 'events', label: 'Events' },
-  { key: 'businesses', label: 'Business' },
-  { key: 'students', label: 'Students' },
-  { key: 'matrimonies', label: 'Matrimonies' },
-  { key: 'news', label: 'News' },
-  { key: 'gallery', label: 'Gallery' },
-  { key: 'donations', label: 'Donations' },
-  { key: 'expenses', label: 'Expenses' },
-  { key: 'trust', label: 'Trust & Organization (સંગઠન)' },
-  { key: 'masters', label: 'Masters' },
-  { key: 'birthday', label: 'Birthdays' },
-  { key: 'job-vacancy', label: 'Job Vacancies' },
-  { key: 'posts', label: 'Posts' },
-  { key: 'feedback', label: 'Feedback' },
-  { key: 'contact-inquiries', label: 'Contact Inquiries' },
-  { key: 'guruji', label: 'Guruji' },
-  { key: 'sant', label: 'Sant' },
-  { key: 'parche', label: 'Parche' },
-  { key: 'samaj-history', label: 'Samaj / History' },
-  { key: 'aarti', label: 'Aarti' },
-  { key: 'shubhechha-sandesh', label: 'Shubhechha Sandesh' },
-  { key: 'shok-sandesh', label: 'Shok Sandesh' },
-  { key: 'saujanyashree', label: 'Saujanyashree' },
-  { key: 'mandir', label: 'Mandir' },
-  { key: 'amara-hero', label: 'Amara Hero' },
-  { key: 'lekh', label: 'Lekh' }
+  { key: 'navbar', label: 'Navbar' },
+  { key: 'banners', label: 'Banners' },
+  { key: 'activities', label: 'Kshatriya Samaj Activities' },
+  { key: 'news-events', label: 'Latest News & Events' },
+  { key: 'bookings', label: 'Wadi Bookings' }
 ];
 
 const PERMISSIONS = [
   { key: 'dashboard.view', label: 'Dashboard' },
-  { key: 'settings.edit', label: 'Theme Config Edit', module: 'settings', module_label: 'Theme Config', action: 'edit', action_label: 'Edit' },
+  { key: 'settings.edit', label: 'Site & Theme Config Edit', module: 'settings', module_label: 'Site & Theme Config', action: 'edit', action_label: 'Edit' },
   ...PERMISSION_MODULES.flatMap((module) => ACTIONS.map((action) => ({
     key: `${module.key}.${action.key}`,
     label: `${module.label} ${action.label}`,
     module: module.key,
     module_label: module.label,
     action: action.key,
-    action_label: action.label,
-    master_type: module.masterType || ''
+    action_label: action.label
   })))
 ];
 
 const LEGACY_PERMISSION_KEYS = [
-  'registrations.manage',
-  'committee.manage',
-  'users.manage',
-  'roles.manage',
-  'festivals.manage',
-  'suvichar.manage',
-  'events.manage',
-  'gallery.manage',
+  'navbar.manage',
   'banners.manage',
-  'businesses.manage',
+  'activities.manage',
+  'news-events.manage',
+  'bookings.manage',
   'news.manage',
-  'posts.manage',
-  'contact-inquiries.manage',
-  'masters.manage',
-  'matrimonies.manage',
-  'settings.manage',
-  'donations.manage',
-  'expenses.manage',
-  'expense-category.manage',
-  'guruji.manage',
-  'sant.manage',
-  'parche.manage',
-  'samaj-history.manage',
-  'aarti.manage',
-  'shubhechha-sandesh.manage',
-  'shok-sandesh.manage',
-  'saujanyashree.manage',
-  'mandir.manage',
-  'amara-hero.manage',
-  'lekh.manage'
+  'events.manage',
+  'settings.manage'
 ];
 
 const ALL_PERMISSION_KEYS = [

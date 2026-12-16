@@ -1,150 +1,223 @@
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const User = require('../models/userModels');
-const { apiResponse } = require('../utils/apiResponse');
-const { sendSMS } = require('../utils/smsService');
-
+const CommitteeMember = require('../models/committeeMemberModel');
+const { apiResponse, fullName } = require('../utils/apiResponse');
+const { getRolePermissions } = require('../middleware/auth');
 const { JWT_SECRET, JWT_EXPIRES_IN } = require('../config/authConfig');
-const MEMBER_TOKEN_EXPIRES_IN = JWT_EXPIRES_IN;
+const { splitFullName } = require('../utils/adminHelpers');
 
-const requestData = (req) => ({ ...req.query, ...req.body });
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const tokenPayloadFor = (member) => ({
-  id: member._id,
-  first_name: member.first_name || '',
-  middle_name: member.middle_name || '',
-  last_name: member.last_name || '',
-  number: member.number || '',
-});
+const buildAuthUserPayload = (record, { isCommittee = false, permissions = [] } = {}) => {
+  const name = fullName(record) || record.name || '';
+  const isAdmin = Boolean(
+    isCommittee ||
+    record.is_committee ||
+    record.is_super_admin ||
+    permissions.length > 0
+  );
 
-const signArchiveToken = (payload) => {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: MEMBER_TOKEN_EXPIRES_IN });
+  return {
+    id: record.id || String(record._id),
+    member_id: record.member_id || '',
+    name,
+    full_name: name,
+    email: record.email || '',
+    mobile_number: record.number || '',
+    role: isAdmin ? 'admin' : 'user',
+    is_committee: Boolean(isCommittee || record.is_committee),
+    is_super_admin: isAdmin,
+    permissions
+  };
 };
 
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
-const STATIC_OTP_NUMBERS = {
-  '9510582641': '123456',
-  '9876543210': '123456',
+const signAuthToken = (id) => jwt.sign({ id }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+
+const getNextMemberId = async () => {
+  const users = await User.find({ member_id: /^\d+$/ }).select('member_id').lean();
+  const highestId = users.reduce((max, u) => {
+    const num = Number(u.member_id);
+    return Number.isFinite(num) && num > max ? num : max;
+  }, 0);
+  return String(highestId + 1);
 };
 
-const getStaticConfig = (numStr) => {
-  if (!numStr) return null;
-  const digits = String(numStr).replace(/\D/g, '').slice(-10);
-  return STATIC_OTP_NUMBERS[digits] ? { number: digits, otp: STATIC_OTP_NUMBERS[digits] } : null;
+const register = async (req, res) => {
+  try {
+    const rawFullName = req.body.full_name ?? req.body.name ?? '';
+    const rawEmail = req.body.email ?? '';
+    const rawMobile = req.body.mobile_number ?? req.body.mobile ?? req.body.phone ?? req.body.number ?? '';
+    const password = req.body.password ?? '';
+    const confirmPassword = req.body.confirm_password ?? req.body.confirmPassword;
+
+    const fullNameTrimmed = String(rawFullName).trim();
+    const emailNormalized = String(rawEmail).trim().toLowerCase();
+    const mobileNormalized = String(rawMobile).replace(/\s+/g, '').trim();
+
+    if (!fullNameTrimmed) {
+      return apiResponse(res, 400, 'Full name is required');
+    }
+    if (!emailNormalized || !EMAIL_REGEX.test(emailNormalized)) {
+      return apiResponse(res, 400, 'Please enter a valid email address');
+    }
+    if (!mobileNormalized || !/^\+?\d{10,15}$/.test(mobileNormalized)) {
+      return apiResponse(res, 400, 'Please enter a valid mobile number (10-15 digits)');
+    }
+    if (!password || String(password).length < 6) {
+      return apiResponse(res, 400, 'Password must be at least 6 characters');
+    }
+    if (confirmPassword !== undefined && String(password) !== String(confirmPassword)) {
+      return apiResponse(res, 400, 'Password and confirm password do not match');
+    }
+
+    const existingEmail = await User.findOne({ email: emailNormalized }).lean();
+    if (existingEmail) {
+      return apiResponse(res, 400, 'An account with this email already exists');
+    }
+
+    const existingCommittee = await CommitteeMember.findOne({ email: emailNormalized }).lean();
+    if (existingCommittee) {
+      return apiResponse(res, 400, 'An account with this email already exists');
+    }
+
+    const { first_name, middle_name, last_name } = splitFullName(fullNameTrimmed);
+    const member_id = await getNextMemberId();
+
+    const newUser = new User({
+      member_id,
+      first_name: first_name || fullNameTrimmed,
+      middle_name,
+      last_name,
+      email: emailNormalized,
+      number: mobileNormalized,
+      password: String(password),
+      is_committee: false,
+      registration_step: 1,
+      registration_status: 'approved',
+      status: 1
+    });
+
+    await newUser.save();
+
+    const token = signAuthToken(newUser._id);
+    const userPayload = buildAuthUserPayload(newUser.toObject(), {
+      isCommittee: false,
+      permissions: []
+    });
+
+    return apiResponse(res, 201, 'Registration successful', {
+      token,
+      user: userPayload
+    });
+  } catch (error) {
+    return apiResponse(res, 500, 'Error registering user', { error: error.message });
+  }
 };
 
 const login = async (req, res) => {
   try {
-    const { number, otp, fcm, fcm_token } = requestData(req);
+    const { email, password } = req.body;
 
-    if (!number) return apiResponse(res, 400, 'Number is required');
-
-    const rawNumber = String(number).trim();
-    const cleanNumber = rawNumber.replace(/\D/g, '').slice(-10);
-
-    const user = await User.findOne({
-      $or: [
-        { number: rawNumber },
-        { number: cleanNumber },
-        { number: `+91${cleanNumber}` },
-        { number: `91${cleanNumber}` }
-      ]
-    }).select('-password');
-
-    if (!user) return apiResponse(res, 400, 'Invalid number');
-
-    const now = new Date();
-    const staticConfig = getStaticConfig(rawNumber) || getStaticConfig(user.number);
-
-
-    if (!otp) {
-      if (staticConfig) {
-        user.otp = staticConfig.otp;
-        user.otp_expiry = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 hours valid
-        user.otp_last_sent = now;
-        await user.save();
-        console.log(`[AUTH] Static OTP ${staticConfig.otp} set for test number ${cleanNumber} (No SMS sent)`);
-        return apiResponse(res, 200, 'OTP sent successfully', { otp: staticConfig.otp });
-      }
-
-      // 1. Check & Reset Daily Rate Limit Tracker if 24 hours have passed
-      if (!user.otp_reset_day || now - new Date(user.otp_reset_day) >= 24 * 60 * 60 * 1000) {
-        user.otp_count = 0;
-        user.otp_reset_day = now;
-      }
-
-      // 2. Strict Limit: Only 3 requests per day
-      // if (user.otp_count >= 3) {
-      //   return apiResponse(res, 429, 'Daily OTP request limit reached. Try again tomorrow.');
-      // }
-
-      // 3. Cooldown Control: Must wait 1 minute before requesting a resend
-      if (user.otp_last_sent && (now - new Date(user.otp_last_sent) < 60 * 1000)) {
-        const secondsLeft = Math.ceil((60 * 1000 - (now - new Date(user.otp_last_sent))) / 1000);
-        return apiResponse(res, 429, `Please wait ${secondsLeft} seconds before requesting another OTP.`);
-      }
-
-      const generatedOtp = generateOTP();
-
-      // Update rate limits and 10-minute expiry window
-      user.otp = generatedOtp;
-      user.otp_expiry = new Date(now.getTime() + 10 * 60 * 1000);
-      user.otp_last_sent = now;
-      user.otp_count += 1;
-      await user.save();
-
-      // Dispatch via SMS gateway helper
-      const smsResult = await sendSMS(number, generatedOtp);
-
-      if (!smsResult.success) {
-        console.warn(`[AUTH WARNING] SMS delivery failed for ${number}: ${smsResult.error}`);
-        // Still return 200 but inform user of SMS issue
-        return apiResponse(res, 200, 'OTP generated but SMS delivery may have failed. Please check your network or try again.');
-      }
-
-      return apiResponse(res, 200, 'OTP sent successfully');
+    if (!email || !password || typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password.trim()) {
+      return apiResponse(res, 400, 'Email address and password are required');
     }
 
-    // ==========================================
-    // SCENARIO B: VERIFY OTP
-    // ==========================================
-    const isStaticMatch = staticConfig && (String(otp) === staticConfig.otp || String(otp) === '1234');
+    const emailQuery = email.trim().toLowerCase();
 
-    if (!isStaticMatch) {
-      // 1. Check if an OTP transaction exists or matches
-      if (!user.otp || user.otp !== String(otp)) {
-        return apiResponse(res, 400, 'Invalid OTP');
-      }
-
-      // 2. Check if the 10-minute expiration has passed
-      if (now > new Date(user.otp_expiry)) {
-        return apiResponse(res, 400, 'OTP has expired');
+    const cm = await CommitteeMember.findOne({ email: emailQuery }).select('+password').populate('role_id');
+    if (cm && cm.password) {
+      const isMatch = await bcrypt.compare(password, cm.password);
+      if (isMatch) {
+        if (cm.status === 0) {
+          return apiResponse(res, 403, 'Access denied: Your account is inactive.');
+        }
+        const permissions = getRolePermissions(cm);
+        const token = signAuthToken(cm._id);
+        return apiResponse(res, 200, 'Login successful', {
+          token,
+          user: buildAuthUserPayload(cm.toObject(), { isCommittee: true, permissions })
+        });
       }
     }
 
-    // 3. Clear token states immediately to avoid replay attacks
-    user.otp = null;
-    user.otp_expiry = null;
-
-    const resolvedFcm = String(fcm ?? fcm_token ?? '').trim();
-    if (resolvedFcm) {
-      user.fcm = resolvedFcm;
-      user.fcm_token = resolvedFcm;
+    const user = await User.findOne({ email: emailQuery }).populate('role_id');
+    if (user && user.password) {
+      const isMatch = await bcrypt.compare(password, user.password);
+      if (isMatch) {
+        if (user.status === 0) {
+          return apiResponse(res, 403, 'Access denied: Your account is inactive.');
+        }
+        const permissions = getRolePermissions(user);
+        const token = signAuthToken(user._id);
+        return apiResponse(res, 200, 'Login successful', {
+          token,
+          user: buildAuthUserPayload(user.toObject(), {
+            isCommittee: Boolean(user.is_committee),
+            permissions
+          })
+        });
+      }
     }
-    await user.save();
 
-    // 4. Issue Session Tokens
-    const payload = tokenPayloadFor(user);
-    const token = signArchiveToken(payload);
-
-    return apiResponse(res, 200, 'Login successful', { token, user: payload });
-
+    return apiResponse(res, 400, 'Invalid email or password');
   } catch (error) {
-    return apiResponse(res, 500, 'Error in login', { error: error.message });
+    return apiResponse(res, 500, 'Error logging in', { error: error.message });
   }
 };
 
-const versionCode = async (req, res) => {
-  return apiResponse(res, 200, 'Version code fetch successfully', []);
+const me = (req, res) => {
+  const user = req.user;
+  if (!user) {
+    return apiResponse(res, 401, 'Unauthorized');
+  }
+
+  const permissions = getRolePermissions(user);
+  const userData = buildAuthUserPayload(user, {
+    isCommittee: Boolean(user.is_committee),
+    permissions
+  });
+
+  return apiResponse(res, 200, 'Profile fetched', userData);
 };
 
-module.exports = { login, versionCode };
+const forgotPassword = async (req, res) => {
+  try {
+    const emailNormalized = String(req.body.email || '').trim().toLowerCase();
+    const mobileNormalized = String(req.body.mobile_number || req.body.number || '').replace(/\s+/g, '').trim();
+    const newPassword = String(req.body.new_password || req.body.password || '');
+    const confirmPassword = req.body.confirm_password;
+
+    if (!emailNormalized || !EMAIL_REGEX.test(emailNormalized)) {
+      return apiResponse(res, 400, 'Please enter a valid email address');
+    }
+    if (!mobileNormalized) {
+      return apiResponse(res, 400, 'Registered mobile number is required');
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return apiResponse(res, 400, 'New password must be at least 6 characters');
+    }
+    if (confirmPassword !== undefined && newPassword !== String(confirmPassword)) {
+      return apiResponse(res, 400, 'Passwords do not match');
+    }
+
+    const user = await User.findOne({ email: emailNormalized, number: mobileNormalized });
+    if (!user) {
+      return apiResponse(res, 404, 'No account found matching this email and mobile number');
+    }
+
+    user.password = newPassword;
+    await user.save();
+
+    return apiResponse(res, 200, 'Password reset successful. Please log in with your new password.');
+  } catch (error) {
+    return apiResponse(res, 500, 'Error resetting password', { error: error.message });
+  }
+};
+
+module.exports = {
+  register,
+  login,
+  me,
+  forgotPassword
+};

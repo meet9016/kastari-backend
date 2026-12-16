@@ -27,6 +27,11 @@ const bannerSchema = new mongoose.Schema({
     default: '',
     trim: true
   },
+  order: {
+    type: Number,
+    default: 0,
+    index: true
+  },
   status: {
     type: Number,
     default: 1,
@@ -34,7 +39,8 @@ const bannerSchema = new mongoose.Schema({
   }
 }, {
   timestamps: true,
-  strict: false, id: false
+  strict: false,
+  id: false
 });
 
 module.exports = createTenantProxy('Banner', bannerSchema);
