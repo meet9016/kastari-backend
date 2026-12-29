@@ -148,7 +148,7 @@ const getAvailability = async (req, res) => {
           booking_date: monthPrefix,
           status: { $in: ['pending', 'approved', 'rejected'] }
         })
-          .select('booking_date slot status')
+          .select('booking_date slot status admin_remarks booking_code event_type')
           .lean()
       : [];
 
@@ -182,8 +182,11 @@ const getAvailability = async (req, res) => {
       const entry = ensureDateEntry(b.booking_date);
       entry.my_bookings.push({
         id: String(b._id),
+        booking_code: b.booking_code || '',
         slot: b.slot,
-        status: b.status
+        status: b.status,
+        event_type: b.event_type || '',
+        admin_remarks: b.admin_remarks || ''
       });
     });
 

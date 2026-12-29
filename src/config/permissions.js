@@ -7,6 +7,8 @@ const ACTIONS = [
 
 const PERMISSION_MODULES = [
   { key: 'navbar', label: 'Navbar' },
+  { key: 'about-us', label: 'About Us' },
+  { key: 'management', label: 'Management' },
   { key: 'banners', label: 'Banners' },
   { key: 'activities', label: 'Kshatriya Samaj Activities' },
   { key: 'news-events', label: 'Latest News & Events' },
@@ -28,6 +30,8 @@ const PERMISSIONS = [
 
 const LEGACY_PERMISSION_KEYS = [
   'navbar.manage',
+  'about-us.manage',
+  'management.manage',
   'banners.manage',
   'activities.manage',
   'news-events.manage',

@@ -27,8 +27,12 @@ router.use('/site-config', require('./configRoutes'));
 
 // Core Dynamic Modules for Kshatriya Samaj Website
 router.use('/navbar', require('./navbarRoutes'));
+router.use('/about-us', require('./aboutUsRoutes'));
+router.use('/contact-us', require('./contactUsRoutes'));
+router.use('/management', require('./managementRoutes'));
 router.use('/banners', require('./bannerRoutes'));
 router.use('/activities', require('./activityRoutes'));
+router.use('/activity-pages', require('./activityPageRoutes'));
 router.use('/news-events', require('./newsEventRoutes'));
 router.use('/bookings', require('./bookingRoutes'));
 router.use('/public', require('./publicRoutes'));

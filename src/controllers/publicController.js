@@ -8,17 +8,19 @@ const { formatNavbarItem } = require('./navbarController');
 const { formatBanner } = require('./bannerController');
 const { formatActivity } = require('./activityController');
 const { formatNewsEvent } = require('./newsEventController');
+const { formatAboutUs, getOrCreateAboutUs } = require('./aboutUsController');
 
 const activeQuery = { $or: [{ status: 1 }, { status: '1' }, { status: { $exists: false } }, { status: null }] };
 
 const getPublicHome = async (req, res) => {
   try {
-    const [config, navItems, banners, activities, newsEvents] = await Promise.all([
+    const [config, navItems, banners, activities, newsEvents, aboutUs] = await Promise.all([
       getOrCreateConfig(),
       NavbarItem.find(activeQuery).sort({ order: 1, createdAt: 1 }).lean(),
       Banner.find(activeQuery).sort({ order: 1, _id: -1 }).lean(),
       Activity.find(activeQuery).sort({ order: 1, _id: -1 }).lean(),
-      NewsEvent.find(activeQuery).sort({ date: -1, order: 1, _id: -1 }).lean()
+      NewsEvent.find(activeQuery).sort({ date: -1, order: 1, _id: -1 }).lean(),
+      getOrCreateAboutUs()
     ]);
 
     const formattedNavbar = navItems.map((item) => {
@@ -32,13 +34,24 @@ const getPublicHome = async (req, res) => {
       navbar: formattedNavbar,
       banners: banners.map((item) => formatBanner(req, item)),
       activities: activities.map((item) => formatActivity(req, item)),
-      newsEvents: newsEvents.map((item) => formatNewsEvent(req, item))
+      newsEvents: newsEvents.map((item) => formatNewsEvent(req, item)),
+      aboutUs: formatAboutUs(req, aboutUs, { onlyActive: true })
     });
   } catch (error) {
     return apiResponse(res, 500, 'Error retrieving public home data', { error: error.message });
   }
 };
 
+const getPublicAboutUs = async (req, res) => {
+  try {
+    const aboutUs = await getOrCreateAboutUs();
+    return apiResponse(res, 200, 'About Us data retrieved successfully', formatAboutUs(req, aboutUs, { onlyActive: true }));
+  } catch (error) {
+    return apiResponse(res, 500, 'Error retrieving About Us data', { error: error.message });
+  }
+};
+
 module.exports = {
-  getPublicHome
+  getPublicHome,
+  getPublicAboutUs
 };
