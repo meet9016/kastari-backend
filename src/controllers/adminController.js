@@ -8,7 +8,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const { apiResponse, fullName, publicUrl } = require('../utils/apiResponse');
-const { getRolePermissions } = require('../middleware/auth');
+const { getRolePermissions, isSuperAdminUser } = require('../middleware/auth');
 const { JWT_SECRET, JWT_EXPIRES_IN } = require('../config/authConfig');
 const {
   imageFromRequest,
@@ -103,8 +103,12 @@ const loginAdmin = async (req, res) => {
     if (cm && cm.password) {
       const isMatch = await bcrypt.compare(password, cm.password);
       if (isMatch) {
-        if (cm.status === 0) return apiResponse(res, 403, 'Access denied: Your account is inactive.');
-        const permissions = getRolePermissions(cm);
+        if (Number(cm.status ?? 1) !== 1) return apiResponse(res, 403, 'Access denied: Your account is inactive.');
+        const cmObj = cm.toObject();
+        cmObj.is_committee = true;
+        const permissions = getRolePermissions(cmObj);
+        const superAdmin = isSuperAdminUser(cmObj);
+        const roleObj = cmObj.role_id && typeof cmObj.role_id === 'object' ? cmObj.role_id : null;
         const token = jwt.sign({ id: cm._id }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
         return apiResponse(res, 200, 'Login successful', {
           token,
@@ -112,9 +116,12 @@ const loginAdmin = async (req, res) => {
             id: String(cm._id),
             name: `${cm.first_name} ${cm.last_name || ''}`.trim(),
             email: cm.email,
-            role: 'admin',
+            role: superAdmin ? 'admin' : 'staff',
+            role_id: roleObj ? String(roleObj._id || roleObj.id || '') : (cmObj.role_id ? String(cmObj.role_id) : null),
+            role_name: roleObj?.name || '',
+            committee_role: cmObj.designation || '',
             is_committee: true,
-            is_super_admin: true,
+            is_super_admin: superAdmin,
             permissions
           }
         });
@@ -125,11 +132,14 @@ const loginAdmin = async (req, res) => {
     if (u && u.password) {
       const isMatch = await bcrypt.compare(password, u.password);
       if (isMatch) {
-        if (u.status === 0) return apiResponse(res, 403, 'Access denied: Your account is inactive.');
-        const permissions = getRolePermissions(u);
+        if (Number(u.status ?? 1) !== 1) return apiResponse(res, 403, 'Access denied: Your account is inactive.');
+        const uObj = u.toObject();
+        const permissions = getRolePermissions(uObj);
         if (!u.is_committee && u.committee_role !== 'Self' && permissions.length === 0) {
           return apiResponse(res, 403, 'Access denied: Insufficient permissions');
         }
+        const superAdmin = isSuperAdminUser(uObj);
+        const roleObj = uObj.role_id && typeof uObj.role_id === 'object' ? uObj.role_id : null;
         const token = jwt.sign({ id: u._id }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
         return apiResponse(res, 200, 'Login successful', {
           token,
@@ -137,9 +147,12 @@ const loginAdmin = async (req, res) => {
             id: u.id || String(u._id),
             name: fullName(u),
             email: u.email,
-            role: 'admin',
-            is_committee: u.is_committee,
-            is_super_admin: true,
+            role: superAdmin ? 'admin' : 'staff',
+            role_id: roleObj ? String(roleObj._id || roleObj.id || '') : (uObj.role_id ? String(uObj.role_id) : null),
+            role_name: roleObj?.name || '',
+            committee_role: uObj.committee_role || '',
+            is_committee: Boolean(u.is_committee),
+            is_super_admin: superAdmin,
             permissions
           }
         });

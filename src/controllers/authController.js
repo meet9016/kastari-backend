@@ -2,8 +2,9 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const User = require('../models/userModels');
 const CommitteeMember = require('../models/committeeMemberModel');
+const Config = require('../models/configModel');
 const { apiResponse, fullName } = require('../utils/apiResponse');
-const { getRolePermissions } = require('../middleware/auth');
+const { getRolePermissions, isSuperAdminUser } = require('../middleware/auth');
 const { JWT_SECRET, JWT_EXPIRES_IN } = require('../config/authConfig');
 const { splitFullName } = require('../utils/adminHelpers');
 
@@ -11,10 +12,19 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const buildAuthUserPayload = (record, { isCommittee = false, permissions = [] } = {}) => {
   const name = fullName(record) || record.name || '';
-  const isAdmin = Boolean(
-    isCommittee ||
-    record.is_committee ||
-    record.is_super_admin ||
+  const roleObj = record.role_id && typeof record.role_id === 'object' ? record.role_id : null;
+  const roleId = roleObj
+    ? String(roleObj._id || roleObj.id || '')
+    : (record.role_id ? String(record.role_id) : null);
+  const roleName = roleObj?.name || '';
+  const effectiveIsCommittee = Boolean(isCommittee || record.is_committee);
+  const superAdmin = isSuperAdminUser({
+    ...record,
+    is_committee: effectiveIsCommittee
+  });
+  const canAccessAdmin = Boolean(
+    superAdmin ||
+    effectiveIsCommittee ||
     permissions.length > 0
   );
 
@@ -25,9 +35,12 @@ const buildAuthUserPayload = (record, { isCommittee = false, permissions = [] } 
     full_name: name,
     email: record.email || '',
     mobile_number: record.number || '',
-    role: isAdmin ? 'admin' : 'user',
-    is_committee: Boolean(isCommittee || record.is_committee),
-    is_super_admin: isAdmin,
+    role: superAdmin ? 'admin' : (canAccessAdmin ? 'staff' : 'user'),
+    role_id: roleId,
+    role_name: roleName,
+    committee_role: record.committee_role || record.designation || '',
+    is_committee: effectiveIsCommittee,
+    is_super_admin: superAdmin,
     permissions
   };
 };
@@ -84,6 +97,9 @@ const register = async (req, res) => {
     const { first_name, middle_name, last_name } = splitFullName(fullNameTrimmed);
     const member_id = await getNextMemberId();
 
+    const appConfig = await Config.findOne().select('require_registration_approval').lean();
+    const requireApproval = appConfig ? appConfig.require_registration_approval !== false : true;
+
     const newUser = new User({
       member_id,
       first_name: first_name || fullNameTrimmed,
@@ -94,11 +110,28 @@ const register = async (req, res) => {
       password: String(password),
       is_committee: false,
       registration_step: 1,
-      registration_status: 'approved',
-      status: 1
+      registration_status: requireApproval ? 'pending_review' : 'approved',
+      status: requireApproval ? 0 : 1
     });
 
     await newUser.save();
+
+    if (requireApproval) {
+      return apiResponse(
+        res,
+        201,
+        'Your registration request has been sent. Please wait for admin approval.',
+        {
+          pending_approval: true,
+          registration_status: 'pending_review',
+          user: {
+            name: fullName(newUser),
+            email: newUser.email,
+            mobile_number: newUser.number
+          }
+        }
+      );
+    }
 
     const token = signAuthToken(newUser._id);
     const userPayload = buildAuthUserPayload(newUser.toObject(), {
@@ -129,7 +162,7 @@ const login = async (req, res) => {
     if (cm && cm.password) {
       const isMatch = await bcrypt.compare(password, cm.password);
       if (isMatch) {
-        if (cm.status === 0) {
+        if (Number(cm.status ?? 1) !== 1) {
           return apiResponse(res, 403, 'Access denied: Your account is inactive.');
         }
         const permissions = getRolePermissions(cm);
@@ -145,7 +178,45 @@ const login = async (req, res) => {
     if (user && user.password) {
       const isMatch = await bcrypt.compare(password, user.password);
       if (isMatch) {
-        if (user.status === 0) {
+        const isRegularUser = !user.is_committee && !user.is_super_admin && !user.role_id;
+        if (isRegularUser && (user.registration_status === 'pending_review' || user.registration_status === 'in_progress')) {
+          return apiResponse(
+            res,
+            403,
+            'Your registration request has been sent. Please wait for admin approval.',
+            {
+              pending_approval: true,
+              registration_status: user.registration_status
+            }
+          );
+        }
+        if (isRegularUser && user.registration_status === 'rejected') {
+          const reason = user.rejection_reason ? ` Reason: ${user.rejection_reason}` : '';
+          return apiResponse(
+            res,
+            403,
+            `Your registration request was rejected by the admin.${reason}`,
+            {
+              pending_approval: false,
+              registration_status: 'rejected',
+              rejection_reason: user.rejection_reason || ''
+            }
+          );
+        }
+        if (isRegularUser && user.registration_status === 'needs_correction') {
+          const remarks = user.correction_remarks ? ` Remarks: ${user.correction_remarks}` : '';
+          return apiResponse(
+            res,
+            403,
+            `Your registration request needs correction. Please contact the admin.${remarks}`,
+            {
+              pending_approval: false,
+              registration_status: 'needs_correction',
+              correction_remarks: user.correction_remarks || ''
+            }
+          );
+        }
+        if (Number(user.status ?? 1) !== 1) {
           return apiResponse(res, 403, 'Access denied: Your account is inactive.');
         }
         const permissions = getRolePermissions(user);

@@ -37,6 +37,18 @@ router.use('/news-events', require('./newsEventRoutes'));
 router.use('/bookings', require('./bookingRoutes'));
 router.use('/public', require('./publicRoutes'));
 
+// Community Admin Modules
+router.use('/members', require('./memberRoutes'));
+router.use('/matrimonial', require('./matrimonialRoutes'));
+router.use('/businesses', require('./businessRoutes'));
+router.use('/jobs', require('./jobRoutes'));
+router.use('/donors', require('./donorRoutes'));
+router.use('/community-requests', require('./communityRequestRoutes'));
+router.use('/notifications', require('./notificationRoutes'));
+router.use('/reports', require('./reportRoutes'));
+router.use('/roles', require('./roleRoutes'));
+router.use('/master', require('./masterRoutes'));
+
 // File upload proxy
 router.post('/upload', upload.single('file'), async (req, res) => {
   try {

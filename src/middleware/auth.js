@@ -95,6 +95,14 @@ const protect = async (req, res, next) => {
       });
     }
 
+    if (req.user.status !== undefined && req.user.status !== null && Number(req.user.status) !== 1) {
+      return res.status(401).json({
+        status: 401,
+        message: 'Unauthorized: Your account is inactive.',
+        data: []
+      });
+    }
+
     if (req.user.role_id && req.user.role_id.status === 0) {
       return res.status(401).json({
         status: 401,
@@ -113,18 +121,25 @@ const protect = async (req, res, next) => {
   }
 };
 
-const getRolePermissions = (user = {}) => {
-  const roleName = user.role_id?.name?.toLowerCase() || user.role_id?.roleName?.toLowerCase() || String(user.role || '').toLowerCase();
-  if (
-    roleName === 'admin' ||
-    roleName === 'super admin' ||
-    roleName === 'main admin' ||
-    roleName.includes('admin') ||
-    user.role === 'superadmin' ||
+const isSuperAdminUser = (user = {}) => {
+  if (user.role === 'superadmin' || user.is_super_admin === true) {
+    return true;
+  }
+
+  // If a role is assigned to the user, strictly enforce that role's permissions
+  if (user.role_id) {
+    return false;
+  }
+
+  return Boolean(
     user.committee_role === 'President' ||
-    user.is_super_admin === true ||
-    (user.is_committee === true && (!user.role_id || user.committee_role === 'Admin'))
-  ) {
+    user.committee_role === 'Admin' ||
+    user.is_committee === true
+  );
+};
+
+const getRolePermissions = (user = {}) => {
+  if (isSuperAdminUser(user)) {
     return ALL_PERMISSION_KEYS;
   }
 
@@ -176,4 +191,4 @@ const requirePermission = (permission) => async (req, res, next) => {
   });
 };
 
-module.exports = { getRolePermissions, protect, getTokenFromRequest, requirePermission };
+module.exports = { getRolePermissions, isSuperAdminUser, protect, getTokenFromRequest, requirePermission };

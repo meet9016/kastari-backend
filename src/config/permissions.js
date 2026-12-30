@@ -12,7 +12,15 @@ const PERMISSION_MODULES = [
   { key: 'banners', label: 'Banners' },
   { key: 'activities', label: 'Kshatriya Samaj Activities' },
   { key: 'news-events', label: 'Latest News & Events' },
-  { key: 'bookings', label: 'Wadi Bookings' }
+  { key: 'bookings', label: 'Wadi Bookings' },
+  { key: 'members', label: 'Members & Approvals' },
+  { key: 'family-matrimonial', label: 'Family & Matrimonial' },
+  { key: 'business-jobs', label: 'Business & Jobs' },
+  { key: 'donors-requests', label: 'Donors & Requests' },
+  { key: 'notifications', label: 'Notifications' },
+  { key: 'reports', label: 'Reports' },
+  { key: 'roles', label: 'User Roles & App Settings' },
+  { key: 'master', label: 'Master (Country, State, City)' }
 ];
 
 const PERMISSIONS = [
