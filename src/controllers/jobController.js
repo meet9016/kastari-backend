@@ -30,6 +30,13 @@ const formatJob = (j = {}) => ({
 
 const getJobs = async (req, res) => {
   try {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    await JobListing.updateMany(
+      { status: 1, last_date: { $ne: null, $lt: startOfToday } },
+      { $set: { status: 0 } }
+    );
+
     const { search, job_type, approval_status, status, page, limit } = req.query;
     const clauses = [];
 

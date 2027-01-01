@@ -48,6 +48,7 @@ router.use('/notifications', require('./notificationRoutes'));
 router.use('/reports', require('./reportRoutes'));
 router.use('/roles', require('./roleRoutes'));
 router.use('/master', require('./masterRoutes'));
+router.use('/member-portal', require('./memberPortalRoutes'));
 
 // File upload proxy
 router.post('/upload', upload.single('file'), async (req, res) => {
