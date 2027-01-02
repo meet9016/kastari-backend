@@ -194,6 +194,24 @@ const updateAdminRecovery = async (req, res) => {
 
 const getStats = async (req, res) => {
   try {
+    const memberExcludeSuperAdmin = {
+      is_super_admin: { $ne: true },
+      role: { $ne: 'superadmin' },
+      email: { $ne: 'admin@gmail.com' }
+    };
+    const mainMemberFilter = {
+      ...memberExcludeSuperAdmin,
+      $or: [
+        { parent_member_id: null },
+        { parent_member_id: '' },
+        { parent_member_id: { $exists: false } }
+      ]
+    };
+    const subMemberFilter = {
+      ...memberExcludeSuperAdmin,
+      parent_member_id: { $nin: [null, ''], $exists: true }
+    };
+
     const [
       navbarTotal,
       navbarActive,
@@ -203,6 +221,10 @@ const getStats = async (req, res) => {
       activityActive,
       newsEventTotal,
       newsEventActive,
+      mainMemberTotal,
+      mainMemberActive,
+      subMemberTotal,
+      subMemberActive,
       recentBanners,
       recentActivities,
       recentNewsEvents
@@ -215,6 +237,10 @@ const getStats = async (req, res) => {
       Activity.countDocuments({ status: 1 }),
       NewsEvent.countDocuments(),
       NewsEvent.countDocuments({ status: 1 }),
+      User.countDocuments(mainMemberFilter),
+      User.countDocuments({ ...mainMemberFilter, status: 1 }),
+      User.countDocuments(subMemberFilter),
+      User.countDocuments({ ...subMemberFilter, status: 1 }),
       Banner.find().sort({ order: 1, _id: -1 }).limit(5).lean(),
       Activity.find().sort({ order: 1, _id: -1 }).limit(5).lean(),
       NewsEvent.find().sort({ date: -1, _id: -1 }).limit(5).lean()
@@ -225,7 +251,9 @@ const getStats = async (req, res) => {
         navbar: { total: navbarTotal, active: navbarActive },
         banners: { total: bannerTotal, active: bannerActive },
         activities: { total: activityTotal, active: activityActive },
-        newsEvents: { total: newsEventTotal, active: newsEventActive }
+        newsEvents: { total: newsEventTotal, active: newsEventActive },
+        mainMembers: { total: mainMemberTotal, active: mainMemberActive },
+        subMembers: { total: subMemberTotal, active: subMemberActive }
       },
       recent: {
         banners: recentBanners.map((b) => ({
@@ -288,11 +316,70 @@ const changePassword = async (req, res) => {
   }
 };
 
+const updateAdminCredentials = async (req, res) => {
+  try {
+    const userId = req.user?._id || req.user?.id;
+    if (!userId) return apiResponse(res, 401, 'Unauthorized: User not found in request');
+
+    const { email, new_password, confirm_password } = req.body || {};
+    const wantsEmailChange = email !== undefined && String(email).trim() !== '';
+    const wantsPassChange = new_password !== undefined && String(new_password) !== '';
+
+    if (!wantsEmailChange && !wantsPassChange) {
+      return apiResponse(res, 400, 'Please provide a new email or password to update.');
+    }
+
+    const isSuper = Boolean(req.user?.is_super_admin === true || req.user?.role === 'superadmin');
+    if (wantsEmailChange && !isSuper) {
+      return apiResponse(res, 403, 'Only Super Admin can change the login email ID.');
+    }
+
+    let nextEmail = '';
+    if (wantsEmailChange) {
+      nextEmail = String(email).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+        return apiResponse(res, 400, 'Please enter a valid email address.');
+      }
+      const existingUser = await User.findOne({ email: nextEmail, _id: { $ne: userId } }).select('_id').lean();
+      const existingCm = await CommitteeMember.findOne({ email: nextEmail, _id: { $ne: userId } }).select('_id').lean();
+      if (existingUser || existingCm) {
+        return apiResponse(res, 400, 'This email address is already in use by another account.');
+      }
+    }
+
+    if (wantsPassChange) {
+      if (String(new_password).length < 5) {
+        return apiResponse(res, 400, 'Password must be at least 5 characters.');
+      }
+      if (confirm_password !== undefined && String(new_password) !== String(confirm_password)) {
+        return apiResponse(res, 400, 'Passwords do not match.');
+      }
+    }
+
+    let target = await User.findById(userId);
+    if (!target) target = await CommitteeMember.findById(userId);
+    if (!target) return apiResponse(res, 404, 'Admin account not found.');
+
+    if (wantsEmailChange) target.email = nextEmail;
+    if (wantsPassChange) target.password = String(new_password);
+    await target.save();
+
+    return apiResponse(res, 200, 'Account credentials updated successfully!', {
+      id: String(target._id),
+      email: target.email || '',
+      name: target.name || fullName(target) || `${target.first_name || ''} ${target.last_name || ''}`.trim()
+    });
+  } catch (error) {
+    return apiResponse(res, 500, 'Error updating account credentials', { error: error.message });
+  }
+};
+
 module.exports = {
   createAdmin,
   getAdmins,
   loginAdmin,
   updateAdminRecovery,
   getStats,
-  changePassword
+  changePassword,
+  updateAdminCredentials
 };

@@ -9,18 +9,20 @@ const { formatBanner } = require('./bannerController');
 const { formatActivity } = require('./activityController');
 const { formatNewsEvent } = require('./newsEventController');
 const { formatAboutUs, getOrCreateAboutUs } = require('./aboutUsController');
+const ContactUs = require('../models/contactUsModel');
 
 const activeQuery = { $or: [{ status: 1 }, { status: '1' }, { status: { $exists: false } }, { status: null }] };
 
 const getPublicHome = async (req, res) => {
   try {
-    const [config, navItems, banners, activities, newsEvents, aboutUs] = await Promise.all([
+    const [config, navItems, banners, activities, newsEvents, aboutUs, contactUs] = await Promise.all([
       getOrCreateConfig(),
       NavbarItem.find(activeQuery).sort({ order: 1, createdAt: 1 }).lean(),
       Banner.find(activeQuery).sort({ order: 1, _id: -1 }).lean(),
       Activity.find(activeQuery).sort({ order: 1, _id: -1 }).lean(),
       NewsEvent.find(activeQuery).sort({ date: -1, order: 1, _id: -1 }).lean(),
-      getOrCreateAboutUs()
+      getOrCreateAboutUs(),
+      ContactUs.findOne().lean()
     ]);
 
     const formattedNavbar = navItems.map((item) => {
@@ -29,8 +31,13 @@ const getPublicHome = async (req, res) => {
       return formatted;
     });
 
+    const formattedSiteConfig = formatConfig(req, config) || {};
+    if (!formattedSiteConfig.map_embed_url && contactUs?.map_embed_url) {
+      formattedSiteConfig.map_embed_url = contactUs.map_embed_url;
+    }
+
     return apiResponse(res, 200, 'Public home data retrieved successfully', {
-      siteConfig: formatConfig(req, config),
+      siteConfig: formattedSiteConfig,
       navbar: formattedNavbar,
       banners: banners.map((item) => formatBanner(req, item)),
       activities: activities.map((item) => formatActivity(req, item)),

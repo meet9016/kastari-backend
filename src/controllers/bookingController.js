@@ -84,14 +84,16 @@ const getOptionalUserId = (req) => {
 };
 
 const getNextBookingCode = async () => {
-  const latest = await WadiBooking.findOne({ booking_code: /^WB-\d+$/ })
-    .sort({ createdAt: -1, _id: -1 })
+  const existing = await WadiBooking.find({ booking_code: /^WB-\d+$/ })
     .select('booking_code')
     .lean();
 
-  if (!latest?.booking_code) return 'WB-1001';
-  const num = Number(String(latest.booking_code).replace('WB-', ''));
-  return `WB-${Number.isFinite(num) ? num + 1 : 1001}`;
+  let maxNum = 1000;
+  existing.forEach((doc) => {
+    const num = Number(String(doc.booking_code || '').replace('WB-', ''));
+    if (Number.isFinite(num) && num > maxNum) maxNum = num;
+  });
+  return `WB-${maxNum + 1}`;
 };
 
 const getPlaces = async (req, res) => {
@@ -202,6 +204,21 @@ const getAvailability = async (req, res) => {
   }
 };
 
+const expandDateRange = (startStr, endStr) => {
+  if (!DATE_REGEX.test(startStr)) return [];
+  if (!endStr || !DATE_REGEX.test(endStr) || endStr < startStr) return [startStr];
+  const dates = [];
+  const [sy, sm, sd] = startStr.split('-').map(Number);
+  const [ey, em, ed] = endStr.split('-').map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  while (cur <= end && dates.length < 15) {
+    dates.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return dates;
+};
+
 const createBooking = async (req, res) => {
   try {
     if (!req.user) {
@@ -212,7 +229,40 @@ const createBooking = async (req, res) => {
 
     const placeId = String(req.body.place_id || '').trim();
     const bookingDate = String(req.body.booking_date || '').trim();
-    const slot = VALID_SLOTS.includes(req.body.slot) ? req.body.slot : 'Full Day';
+    const endDate = String(req.body.end_date || '').trim();
+    const defaultSlot = VALID_SLOTS.includes(req.body.slot) ? req.body.slot : 'Full Day';
+
+    let rawBookingItems = req.body.booking_items;
+    if (typeof rawBookingItems === 'string' && rawBookingItems.trim()) {
+      try {
+        rawBookingItems = JSON.parse(rawBookingItems);
+      } catch (_) {
+        rawBookingItems = [];
+      }
+    }
+
+    let bookingItems = [];
+    if (Array.isArray(rawBookingItems) && rawBookingItems.length > 0) {
+      const seen = new Set();
+      rawBookingItems.forEach((item) => {
+        const d = String(item?.date || item?.booking_date || '').trim();
+        const s = VALID_SLOTS.includes(item?.slot) ? item.slot : defaultSlot;
+        if (DATE_REGEX.test(d) && !seen.has(d)) {
+          seen.add(d);
+          bookingItems.push({ date: d, slot: s });
+        }
+      });
+      bookingItems.sort((a, b) => a.date.localeCompare(b.date));
+    } else {
+      const requestedDatesRaw = Array.isArray(req.body.booking_dates)
+        ? req.body.booking_dates.map((d) => String(d || '').trim()).filter((d) => DATE_REGEX.test(d))
+        : expandDateRange(bookingDate, endDate);
+      const targetDates = Array.from(new Set(requestedDatesRaw)).sort();
+      bookingItems = targetDates.map((d) => ({ date: d, slot: defaultSlot }));
+    }
+
+    const targetDates = bookingItems.map((it) => it.date);
+    const slotByDate = Object.fromEntries(bookingItems.map((it) => [it.date, it.slot]));
     const eventType = String(req.body.event_type || 'Social Event').trim();
     const guestsCount = Number(req.body.guests_count || 0);
     const notes = String(req.body.notes || '').trim();
@@ -225,11 +275,14 @@ const createBooking = async (req, res) => {
     if (!placeId || !mongoose.isValidObjectId(placeId)) {
       return apiResponse(res, 400, 'Please select a valid Wadi / Place');
     }
-    if (!DATE_REGEX.test(bookingDate)) {
+    if (bookingItems.length === 0) {
       return apiResponse(res, 400, 'Please select a valid booking date (YYYY-MM-DD)');
     }
+    if (bookingItems.length > 7) {
+      return apiResponse(res, 400, 'You can book up to 7 dates at once.');
+    }
     const today = getTodayIsoDate();
-    if (bookingDate < today) {
+    if (targetDates.some((d) => d < today)) {
       return apiResponse(res, 400, 'Cannot book a past date');
     }
     if (!userName) {
@@ -244,54 +297,69 @@ const createBooking = async (req, res) => {
       return apiResponse(res, 404, 'Selected place not found or inactive');
     }
 
-    const approvedForDate = await WadiBooking.find({
+    const approvedForDates = await WadiBooking.find({
       place_id: place._id,
-      booking_date: bookingDate,
+      booking_date: { $in: targetDates },
       status: 'approved'
     }).lean();
 
-    const hasApprovedConflict = approvedForDate.some((existing) => hasSlotConflict(existing.slot, slot));
-    if (hasApprovedConflict) {
-      return apiResponse(res, 409, 'This date/slot is already booked and approved.');
+    const conflictedApproved = approvedForDates.find((existing) =>
+      hasSlotConflict(existing.slot, slotByDate[existing.booking_date] || defaultSlot)
+    );
+    if (conflictedApproved) {
+      return apiResponse(res, 409, `Date ${conflictedApproved.booking_date} (${conflictedApproved.slot}) is already booked and approved.`);
     }
 
     const userId = req.user._id || req.user.id;
-    const myPendingForDate = await WadiBooking.find({
+    const myPendingForDates = await WadiBooking.find({
       place_id: place._id,
-      booking_date: bookingDate,
+      booking_date: { $in: targetDates },
       user_id: userId,
       status: 'pending'
     }).lean();
 
-    if (myPendingForDate.some((existing) => hasSlotConflict(existing.slot, slot))) {
-      return apiResponse(res, 400, 'You already have a pending booking request for this date/slot.');
+    const conflictedPending = myPendingForDates.find((existing) =>
+      hasSlotConflict(existing.slot, slotByDate[existing.booking_date] || defaultSlot)
+    );
+    if (conflictedPending) {
+      return apiResponse(res, 400, `You already have a pending booking request for ${conflictedPending.booking_date} (${conflictedPending.slot}).`);
     }
 
-    const booking_code = await getNextBookingCode();
+    const firstCode = await getNextBookingCode();
+    const baseNum = Number(String(firstCode).replace('WB-', '')) || 1001;
+    const createdBookings = [];
 
-    const booking = new WadiBooking({
-      booking_code,
-      user_id: userId,
-      user_name: userName,
-      user_email: userEmail,
-      user_mobile: userMobile,
-      place_id: place._id,
-      place_name: place.name,
-      booking_date: bookingDate,
-      slot,
-      event_type: eventType || 'Social Event',
-      guests_count: Number.isFinite(guestsCount) && guestsCount > 0 ? guestsCount : 0,
-      notes,
-      status: 'pending'
-    });
+    for (let i = 0; i < bookingItems.length; i += 1) {
+      const booking_code = `WB-${baseNum + i}`;
+      const booking = new WadiBooking({
+        booking_code,
+        user_id: userId,
+        user_name: userName,
+        user_email: userEmail,
+        user_mobile: userMobile,
+        place_id: place._id,
+        place_name: place.name,
+        booking_date: bookingItems[i].date,
+        slot: bookingItems[i].slot,
+        event_type: eventType || 'Social Event',
+        guests_count: Number.isFinite(guestsCount) && guestsCount > 0 ? guestsCount : 0,
+        notes,
+        status: 'pending'
+      });
+      await booking.save();
+      createdBookings.push(formatBooking(booking.toObject()));
+    }
 
-    await booking.save();
+    const message =
+      createdBookings.length > 1
+        ? `Booking request submitted for ${createdBookings.length} days (${createdBookings.map((b) => b.booking_code).join(', ')})! Waiting for admin approval.`
+        : 'Booking request submitted successfully! Waiting for admin approval.';
 
     return apiResponse(
       res,
       201,
-      'Booking request submitted successfully! Waiting for admin approval.',
-      formatBooking(booking.toObject())
+      message,
+      createdBookings.length === 1 ? createdBookings[0] : createdBookings
     );
   } catch (error) {
     return apiResponse(res, 500, 'Error submitting booking request', { error: error.message });

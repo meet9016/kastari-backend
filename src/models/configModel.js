@@ -98,6 +98,30 @@ const configSchema = new mongoose.Schema({
     type: String,
     default: '#'
   },
+  cta_title: {
+    type: String,
+    default: ''
+  },
+  cta_description: {
+    type: String,
+    default: ''
+  },
+  cta_phone: {
+    type: String,
+    default: ''
+  },
+  cta_image: {
+    type: String,
+    default: ''
+  },
+  cta_images: {
+    type: [String],
+    default: []
+  },
+  map_embed_url: {
+    type: String,
+    default: ''
+  },
 
   activities_subtitle: {
     type: String,

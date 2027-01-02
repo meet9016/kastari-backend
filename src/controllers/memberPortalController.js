@@ -7,6 +7,7 @@ const MemberCommunityPost = require('../models/memberCommunityPostModel');
 const MemberEventRsvp = require('../models/memberEventRsvpModel');
 const MemberJobApplication = require('../models/memberJobApplicationModel');
 const MemberPoll = require('../models/memberPollModel');
+const { deactivateExpiredPolls } = require('./pollController');
 const BusinessListing = require('../models/businessListingModel');
 const JobListing = require('../models/jobListingModel');
 const Donor = require('../models/donorModel');
@@ -75,7 +76,8 @@ const formatDirectoryMember = (req, u = {}, isSelf = false) => {
     dob: (isSelf || privacy.show_dob) ? (u.dob || null) : null,
     profile_image: publicUrl(req, u.profile_image || u.image || ''),
     relation: u.relation || 'Self',
-    familyHead: Boolean(u.familyHead)
+    familyHead: Boolean(u.familyHead),
+    parent_member_id: u.parent_member_id || null
   };
 };
 
@@ -214,26 +216,303 @@ const updateMyProfile = async (req, res) => {
 };
 
 // ============ 3. MEMBER DIRECTORY ============
+const getNextMemberIdForPortal = async () => {
+  const users = await User.find({ member_id: /^\d+$/ }).select('member_id').lean();
+  const maxId = users.reduce((max, u) => {
+    const n = Number(u.member_id);
+    return Number.isFinite(n) && n > max ? n : max;
+  }, 0);
+  return String(maxId + 1);
+};
+
 const getDirectory = async (req, res) => {
   try {
     const uid = currentUserId(req);
     const { search, city, village, blood_group, gender } = req.query;
+
+    const me = mongoose.isValidObjectId(uid)
+      ? await User.findById(uid).select('_id member_id parent_member_id').lean()
+      : null;
+
+    // Collect logged-in member's own ID and all descendants added under them (BFS, cycle-safe)
+    const myMemberObjectIds = new Set(me ? [String(me._id)] : []);
+    if (me?.member_id) {
+      const seenMid = new Set([String(me.member_id)]);
+      let frontier = [String(me.member_id)];
+      for (let depth = 0; depth < 6 && frontier.length > 0; depth += 1) {
+        const kids = await User.find({ parent_member_id: { $in: frontier } }).select('_id member_id').lean();
+        const nextFrontier = [];
+        kids.forEach((k) => {
+          myMemberObjectIds.add(String(k._id));
+          const km = String(k.member_id || '').trim();
+          if (km && !seenMid.has(km)) {
+            seenMid.add(km);
+            nextFrontier.push(km);
+          }
+        });
+        frontier = nextFrontier;
+      }
+    }
+
     const clauses = [
       { status: 1 },
       { registration_status: 'approved' },
+      // Always exclude Super Admin accounts from User Panel Member Directory
+      { is_super_admin: { $ne: true } },
+      { role: { $ne: 'superadmin' } },
+      { email: { $ne: 'admin@gmail.com' } },
       { $or: [{ 'privacy.show_in_directory': { $ne: false } }, { _id: mongoose.isValidObjectId(uid) ? new mongoose.Types.ObjectId(uid) : null }] }
     ];
-    const searchClause = buildSearchClause(search, ['member_id', 'first_name', 'middle_name', 'last_name', 'city', 'village', 'occupation', 'blood_group']);
+    const searchClause = buildSearchClause(search, ['member_id', 'first_name', 'middle_name', 'last_name', 'city', 'village', 'occupation', 'blood_group', 'relation']);
     if (searchClause) clauses.push(searchClause);
     if (city) clauses.push({ city: new RegExp(`^${escapeRegExp(String(city).trim())}$`, 'i') });
     if (village) clauses.push({ village: new RegExp(escapeRegExp(String(village).trim()), 'i') });
     if (blood_group) clauses.push({ blood_group: String(blood_group).trim() });
     if (gender) clauses.push({ gender: String(gender).trim() });
 
-    const users = await User.find({ $and: clauses }).select('-password').sort({ first_name: 1 }).limit(150).lean();
-    return apiResponse(res, 200, 'Directory fetched', users.map((u) => formatDirectoryMember(req, u, String(u._id) === uid)));
+    const users = await User.find({ $and: clauses }).select('-password').sort({ first_name: 1 }).limit(500).lean();
+    return apiResponse(res, 200, 'Directory fetched', users.map((u) => {
+      const idStr = String(u._id);
+      const isSelf = idStr === uid;
+      const isMine = myMemberObjectIds.has(idStr) || String(u.created_by_user_id || '') === uid;
+      return {
+        ...formatDirectoryMember(req, u, isSelf),
+        ...(isMine
+          ? {
+              first_name: u.first_name || '',
+              middle_name: u.middle_name || '',
+              last_name: u.last_name || '',
+              pincode: u.pincode || '',
+              number: u.number || '',
+              email: u.email || '',
+              address: u.address || '',
+              dob: u.dob || null
+            }
+          : {}),
+        is_self: isSelf,
+        is_my_member: isMine,
+        can_edit: isMine,
+        can_delete: isMine && !isSelf
+      };
+    }));
   } catch (error) {
     return apiResponse(res, 500, 'Error fetching directory', { error: error.message });
+  }
+};
+
+const getMyDescendantIds = async (me) => {
+  const descendantObjIds = new Set();
+  if (!me?.member_id) return descendantObjIds;
+  const seenMid = new Set([String(me.member_id)]);
+  let frontier = [String(me.member_id)];
+  for (let depth = 0; depth < 6 && frontier.length > 0; depth += 1) {
+    const kids = await User.find({ parent_member_id: { $in: frontier } }).select('_id member_id').lean();
+    const nextFrontier = [];
+    kids.forEach((k) => {
+      descendantObjIds.add(String(k._id));
+      const km = String(k.member_id || '').trim();
+      if (km && !seenMid.has(km)) {
+        seenMid.add(km);
+        nextFrontier.push(km);
+      }
+    });
+    frontier = nextFrontier;
+  }
+  return descendantObjIds;
+};
+
+const addMyMember = async (req, res) => {
+  try {
+    const uid = currentUserId(req);
+    const me = mongoose.isValidObjectId(uid) ? await User.findById(uid) : null;
+    if (!me) return apiResponse(res, 404, 'Logged-in member not found');
+
+    const body = req.body || {};
+    const first_name = String(body.first_name || '').trim();
+    const number = String(body.number || '').replace(/\s+/g, '').trim();
+    const email = String(body.email || '').trim().toLowerCase();
+
+    if (!first_name) return apiResponse(res, 400, 'First name is required.');
+    if (!number || !/^\+?\d{10,15}$/.test(number)) {
+      return apiResponse(res, 400, 'Valid 10-digit mobile number is required.');
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return apiResponse(res, 400, 'Please enter a valid email address.');
+    }
+    if (email) {
+      const existing = await User.findOne({ email }).select('_id').lean();
+      if (existing) return apiResponse(res, 400, 'Email address already exists.');
+    }
+
+    // Ensure logged-in member has a numeric member_id to attach children under
+    if (!me.member_id) {
+      me.member_id = await getNextMemberIdForPortal();
+      await me.save();
+    }
+
+    const member_id = await getNextMemberIdForPortal();
+    const profileImage = fileUrlFromReq(req, 'profile_image', '');
+
+    const doc = await User.create({
+      member_id,
+      parent_member_id: String(me.member_id),
+      familyHead: false,
+      family_head: { id: me._id, name: fullName(me) || me.first_name || '' },
+      created_by_user_id: String(me._id),
+      first_name,
+      middle_name: String(body.middle_name || '').trim(),
+      last_name: String(body.last_name || '').trim(),
+      number,
+      email: email || undefined,
+      password: String(body.password || '12345').trim() || '12345',
+      gender: String(body.gender || 'Male').trim(),
+      dob: body.dob ? new Date(body.dob) : null,
+      blood_group: String(body.blood_group || '').trim(),
+      marital_status: String(body.marital_status || 'Unmarried').trim(),
+      relation: String(body.relation || 'Son').trim() || 'Member',
+      occupation: String(body.occupation || '').trim(),
+      village: String(body.village || '').trim(),
+      country: String(body.country || '').trim(),
+      state: String(body.state || '').trim(),
+      city: String(body.city || '').trim(),
+      pincode: String(body.pincode || '').trim(),
+      address: String(body.address || '').trim(),
+      profile_image: profileImage,
+      image: profileImage,
+      registration_status: 'approved',
+      status: 1
+    });
+
+    return apiResponse(res, 201, 'Member added under your account successfully!', {
+      ...formatDirectoryMember(req, doc.toObject(), false),
+      is_self: false,
+      is_my_member: true,
+      can_edit: true,
+      can_delete: true
+    });
+  } catch (error) {
+    return apiResponse(res, 500, 'Error adding member', { error: error.message });
+  }
+};
+
+const updateMyMember = async (req, res) => {
+  try {
+    const uid = currentUserId(req);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) return apiResponse(res, 400, 'Invalid member ID.');
+
+    const me = mongoose.isValidObjectId(uid) ? await User.findById(uid).select('_id member_id').lean() : null;
+    if (!me) return apiResponse(res, 404, 'Logged-in member not found.');
+
+    const target = await User.findById(id);
+    if (!target) return apiResponse(res, 404, 'Member not found.');
+
+    const isSelf = String(target._id) === String(me._id);
+    const descendantIds = await getMyDescendantIds(me);
+    const isAllowed = isSelf || descendantIds.has(String(target._id)) || String(target.created_by_user_id || '') === uid;
+    if (!isAllowed) {
+      return apiResponse(res, 403, 'You can only edit your own profile or members added under your account.');
+    }
+
+    const body = req.body || {};
+    if (body.first_name !== undefined) {
+      const fn = String(body.first_name || '').trim();
+      if (!fn) return apiResponse(res, 400, 'First name is required.');
+      target.first_name = fn;
+    }
+    if (body.middle_name !== undefined) target.middle_name = String(body.middle_name || '').trim();
+    if (body.last_name !== undefined) target.last_name = String(body.last_name || '').trim();
+
+    if (body.number !== undefined) {
+      const num = String(body.number || '').replace(/\s+/g, '').trim();
+      if (!num || !/^\+?\d{10,15}$/.test(num)) {
+        return apiResponse(res, 400, 'Valid 10-digit mobile number is required.');
+      }
+      target.number = num;
+    }
+
+    if (body.email !== undefined) {
+      const em = String(body.email || '').trim().toLowerCase();
+      if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
+        return apiResponse(res, 400, 'Please enter a valid email address.');
+      }
+      if (em) {
+        const dup = await User.findOne({ email: em, _id: { $ne: target._id } }).select('_id').lean();
+        if (dup) return apiResponse(res, 400, 'Email address already exists.');
+        target.email = em;
+      } else {
+        target.email = undefined;
+      }
+    }
+
+    if (body.gender !== undefined) target.gender = String(body.gender || '').trim();
+    if (body.dob !== undefined) target.dob = body.dob ? new Date(body.dob) : null;
+    if (body.blood_group !== undefined) target.blood_group = String(body.blood_group || '').trim();
+    if (body.marital_status !== undefined) target.marital_status = String(body.marital_status || '').trim();
+    if (body.relation !== undefined && !isSelf) target.relation = String(body.relation || 'Member').trim() || 'Member';
+    if (body.occupation !== undefined) target.occupation = String(body.occupation || '').trim();
+    if (body.village !== undefined) target.village = String(body.village || '').trim();
+    if (body.country !== undefined) target.country = String(body.country || '').trim();
+    if (body.state !== undefined) target.state = String(body.state || '').trim();
+    if (body.city !== undefined) target.city = String(body.city || '').trim();
+    if (body.pincode !== undefined) target.pincode = String(body.pincode || '').trim();
+    if (body.address !== undefined) target.address = String(body.address || '').trim();
+
+    if (req.file) {
+      const uploaded = fileUrlFromReq(req, 'profile_image', target.profile_image || target.image || '');
+      target.profile_image = uploaded;
+      target.image = uploaded;
+    } else if (body.remove_image === 'true') {
+      target.profile_image = '';
+      target.image = '';
+    }
+
+    await target.save();
+    return apiResponse(res, 200, 'Member updated successfully!', {
+      ...formatDirectoryMember(req, target.toObject(), isSelf),
+      is_self: isSelf,
+      is_my_member: true,
+      can_edit: true,
+      can_delete: !isSelf
+    });
+  } catch (error) {
+    return apiResponse(res, 500, 'Error updating member', { error: error.message });
+  }
+};
+
+const deleteMyMember = async (req, res) => {
+  try {
+    const uid = currentUserId(req);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) return apiResponse(res, 400, 'Invalid member ID.');
+
+    const me = mongoose.isValidObjectId(uid) ? await User.findById(uid).select('_id member_id').lean() : null;
+    if (!me) return apiResponse(res, 404, 'Logged-in member not found.');
+
+    if (String(id) === String(me._id)) {
+      return apiResponse(res, 400, 'You cannot delete your own account.');
+    }
+
+    const target = await User.findById(id).lean();
+    if (!target) return apiResponse(res, 404, 'Member not found.');
+
+    const descendantIds = await getMyDescendantIds(me);
+    const isAllowed = descendantIds.has(String(target._id)) || String(target.created_by_user_id || '') === uid;
+    if (!isAllowed) {
+      return apiResponse(res, 403, 'You can only delete members added under your account.');
+    }
+
+    if (target.member_id) {
+      await User.updateMany(
+        { parent_member_id: String(target.member_id) },
+        { $set: { parent_member_id: target.parent_member_id || String(me.member_id || '') } }
+      );
+    }
+
+    await User.findByIdAndDelete(id);
+    return apiResponse(res, 200, 'Member deleted successfully!');
+  } catch (error) {
+    return apiResponse(res, 500, 'Error deleting member', { error: error.message });
   }
 };
 
@@ -490,12 +769,24 @@ const respondInterest = async (req, res) => {
 const getCommunityFeed = async (req, res) => {
   try {
     const uid = currentUserId(req);
+    await deactivateExpiredPolls();
+    const now = new Date();
     const [newsEvents, myRsvps, allRsvps, posts, polls, notifications, albums, myRequests] = await Promise.all([
       NewsEvent.find({ status: 1 }).sort({ date: -1, _id: -1 }).limit(50).lean(),
       MemberEventRsvp.find({ user_id: uid }).lean(),
       MemberEventRsvp.aggregate([{ $match: { status: 'going' } }, { $group: { _id: '$event_id', count: { $sum: '$guests_count' } } }]),
       MemberCommunityPost.find({ author_id: uid }).sort({ createdAt: -1 }).limit(50).lean(),
-      MemberPoll.find({ status: 1 }).sort({ createdAt: -1 }).limit(20).lean(),
+      MemberPoll.find({
+        $and: [
+          { $or: [{ start_at: null }, { start_at: { $exists: false } }, { start_at: { $lte: now } }] },
+          {
+            $or: [
+              { status: 1 },
+              { end_at: { $ne: null, $lte: now } }
+            ]
+          }
+        ]
+      }).sort({ createdAt: -1 }).limit(30).lean(),
       Notification.find({
         delivery_status: 'sent',
         $or: [{ audience: { $in: ['all_members', 'approved_members'] } }, ...(mongoose.isValidObjectId(uid) ? [{ target_user_id: uid }] : [])]
@@ -523,14 +814,24 @@ const getCommunityFeed = async (req, res) => {
         };
       }),
       posts: posts.map((p) => ({ ...p, id: String(p._id), image: publicUrl(req, p.image || ''), liked_by_me: (p.likes || []).includes(uid), likes_count: (p.likes || []).length })),
-      polls: polls.map((p) => ({
-        id: String(p._id),
-        question: p.question,
-        description: p.description || '',
-        created_by_name: p.created_by_name || '',
-        total_votes: (p.options || []).reduce((s, o) => s + (o.votes || []).length, 0),
-        options: (p.options || []).map((o) => ({ id: String(o._id), text: o.text, votes_count: (o.votes || []).length, voted_by_me: (o.votes || []).includes(uid) }))
-      })),
+      polls: polls.map((p) => {
+        const endDate = p.end_at ? new Date(p.end_at) : null;
+        const isExpired = Boolean(endDate && !isNaN(endDate.getTime()) && endDate.getTime() <= now.getTime());
+        return {
+          id: String(p._id),
+          question: p.question,
+          description: p.description || '',
+          created_by_name: p.created_by_name || 'Admin',
+          status: isExpired ? 0 : Number(p.status ?? 1),
+          is_expired: isExpired,
+          schedule_state: isExpired ? 'ended' : 'live',
+          start_at: p.start_at ? new Date(p.start_at).toISOString() : null,
+          end_at: endDate && !isNaN(endDate.getTime()) ? endDate.toISOString() : null,
+          createdAt: p.createdAt || null,
+          total_votes: (p.options || []).reduce((s, o) => s + (o.votes || []).length, 0),
+          options: (p.options || []).map((o) => ({ id: String(o._id), text: o.text, votes_count: (o.votes || []).length, voted_by_me: (o.votes || []).includes(uid) }))
+        };
+      }),
       notifications: notifications.map((n) => ({ id: String(n._id), title: n.title, message: n.message, category: n.category, sent_at: n.sent_at || n.createdAt })),
       albums: albums.map((a) => ({
         slug: a.slug,
@@ -628,23 +929,7 @@ const commentPost = async (req, res) => {
 };
 
 const createPoll = async (req, res) => {
-  try {
-    const question = String(req.body.question || '').trim();
-    const rawOptions = Array.isArray(req.body.options) ? req.body.options : [];
-    const options = rawOptions.map((o) => String(o || '').trim()).filter(Boolean).map((text) => ({ text, votes: [] }));
-    if (!question || options.length < 2) return apiResponse(res, 400, 'Question and at least 2 options are required');
-
-    const doc = await MemberPoll.create({
-      question,
-      description: String(req.body.description || '').trim(),
-      options,
-      created_by_id: currentUserId(req),
-      created_by_name: currentUserName(req)
-    });
-    return apiResponse(res, 201, 'Poll created!', { id: String(doc._id) });
-  } catch (error) {
-    return apiResponse(res, 500, 'Error creating poll', { error: error.message });
-  }
+  return apiResponse(res, 403, 'Only admins can create polls.');
 };
 
 const votePoll = async (req, res) => {
@@ -654,6 +939,17 @@ const votePoll = async (req, res) => {
     if (!mongoose.isValidObjectId(id) || !option_id) return apiResponse(res, 400, 'Invalid poll vote');
     const doc = await MemberPoll.findById(id);
     if (!doc) return apiResponse(res, 404, 'Poll not found');
+    if (doc.start_at && new Date(doc.start_at).getTime() > Date.now()) {
+      return apiResponse(res, 400, 'This poll has not started yet.');
+    }
+    if (doc.end_at && new Date(doc.end_at).getTime() <= Date.now()) {
+      if (Number(doc.status ?? 1) === 1) {
+        doc.status = 0;
+        await doc.save();
+      }
+      return apiResponse(res, 400, 'This poll has ended and is no longer accepting votes.');
+    }
+    if (Number(doc.status ?? 1) !== 1) return apiResponse(res, 404, 'Poll not found or inactive');
     const uid = currentUserId(req);
     doc.options.forEach((opt) => {
       opt.votes = (opt.votes || []).filter((v) => v !== uid);
@@ -1004,6 +1300,9 @@ module.exports = {
   getMyProfile,
   updateMyProfile,
   getDirectory,
+  addMyMember,
+  updateMyMember,
+  deleteMyMember,
   getMyFamily,
   sendFamilyRequest,
   respondFamilyRequest,

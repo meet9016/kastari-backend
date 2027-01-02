@@ -59,7 +59,7 @@ const getNextMemberId = async () => {
 
 const getMembers = async (req, res) => {
   try {
-    const { search, status, registration_status, gender, marital_status, city, village, family_head, page, limit } = req.query;
+    const { search, status, registration_status, gender, marital_status, city, village, family_head, tree, page, limit } = req.query;
     const clauses = [];
 
     const searchClause = buildSearchClause(search, [
@@ -81,11 +81,15 @@ const getMembers = async (req, res) => {
       clauses.push({ $or: [{ familyHead: true }, { parent_member_id: null }, { parent_member_id: '' }] });
     }
 
+    const isTreeMode = tree === 'true' || tree === '1';
+    const effectiveLimit = isTreeMode ? 1000 : (limit || 15);
+    const effectivePage = isTreeMode ? 1 : page;
+
     const [{ items, pagination }, totalCount, approvedCount, pendingCount, rejectedCount, correctionCount, activeCount] = await Promise.all([
       buildPagedQuery(User, {
         clauses,
-        page,
-        limit: limit || 15,
+        page: effectivePage,
+        limit: effectiveLimit,
         sort: { createdAt: -1, _id: -1 },
         select: '-password',
         populate: { path: 'role_id', select: 'name' }

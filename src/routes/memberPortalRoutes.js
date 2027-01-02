@@ -7,6 +7,9 @@ const {
   getMyProfile,
   updateMyProfile,
   getDirectory,
+  addMyMember,
+  updateMyMember,
+  deleteMyMember,
   getMyFamily,
   sendFamilyRequest,
   respondFamilyRequest,
@@ -41,6 +44,9 @@ router.get('/profile', getMyProfile);
 router.put('/profile', parseForm, updateMyProfile);
 
 router.get('/directory', getDirectory);
+router.post('/directory/members', parseForm, addMyMember);
+router.put('/directory/members/:id', parseForm, updateMyMember);
+router.delete('/directory/members/:id', deleteMyMember);
 router.get('/family', getMyFamily);
 router.post('/family/requests', parseForm, sendFamilyRequest);
 router.patch('/family/requests/:id', parseForm, respondFamilyRequest);

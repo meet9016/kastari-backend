@@ -12,6 +12,7 @@ const PERMISSION_MODULES = [
   { key: 'banners', label: 'Banners' },
   { key: 'activities', label: 'Kshatriya Samaj Activities' },
   { key: 'news-events', label: 'Latest News & Events' },
+  { key: 'polls', label: 'Community Polls' },
   { key: 'bookings', label: 'Wadi Bookings' },
   { key: 'members', label: 'Members & Approvals' },
   { key: 'family-matrimonial', label: 'Family & Matrimonial' },

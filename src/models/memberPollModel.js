@@ -13,6 +13,8 @@ const memberPollSchema = new mongoose.Schema({
   },
   created_by_id: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   created_by_name: { type: String, default: '', trim: true },
+  start_at: { type: Date, default: null, index: true },
+  end_at: { type: Date, default: null, index: true },
   status: { type: Number, default: 1, index: true }
 }, {
   timestamps: true,

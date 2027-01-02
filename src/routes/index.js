@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 
-const { loginAdmin, updateAdminRecovery, createAdmin, getAdmins, changePassword } = require('../controllers/adminController');
+const { loginAdmin, updateAdminRecovery, createAdmin, getAdmins, changePassword, updateAdminCredentials } = require('../controllers/adminController');
 const { parseForm, upload } = require('../middleware/upload');
 const { protect } = require('../middleware/auth');
 const { uploadToExternalService } = require('../utils/fileUpload');
@@ -14,6 +14,7 @@ router.get('/get_admins', getAdmins);
 router.post('/admin_login', parseForm, loginAdmin);
 router.put('/update_admin', parseForm, updateAdminRecovery);
 router.post('/change-password', protect, parseForm, changePassword);
+router.post('/change-credentials', protect, parseForm, updateAdminCredentials);
 router.use('/auth', require('./authRoutes'));
 
 // Dashboard
@@ -34,6 +35,7 @@ router.use('/banners', require('./bannerRoutes'));
 router.use('/activities', require('./activityRoutes'));
 router.use('/activity-pages', require('./activityPageRoutes'));
 router.use('/news-events', require('./newsEventRoutes'));
+router.use('/polls', require('./pollRoutes'));
 router.use('/bookings', require('./bookingRoutes'));
 router.use('/public', require('./publicRoutes'));
 

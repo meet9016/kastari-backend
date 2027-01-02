@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { loginAdmin, updateAdminRecovery, createAdmin, getAdmins, changePassword } = require('../controllers/adminController');
+const { loginAdmin, updateAdminRecovery, createAdmin, getAdmins, changePassword, updateAdminCredentials } = require('../controllers/adminController');
 const { parseForm } = require('../middleware/upload');
 const { protect } = require('../middleware/auth');
 
@@ -10,5 +10,6 @@ router.get('/get_admins', getAdmins);
 router.post('/admin_login', parseForm, loginAdmin);
 router.put('/update_admin', parseForm, updateAdminRecovery);
 router.post('/change-password', protect, parseForm, changePassword);
+router.post('/change-credentials', protect, parseForm, updateAdminCredentials);
 
 module.exports = router;
