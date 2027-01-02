@@ -37,6 +37,15 @@ const DEFAULT_ACTIVITY_PAGES = [
     description: '',
     order: 4,
     status: 1
+  },
+  {
+    slug: 'garden',
+    hero_subtitle: 'Activities',
+    hero_title: 'Garden',
+    hero_breadcrumb_label: 'Garden',
+    description: '',
+    order: 5,
+    status: 1
   }
 ];
 
